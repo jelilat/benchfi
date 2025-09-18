@@ -110,9 +110,13 @@ impl Aggregator for Matcha {
                     source: f["source"].as_str().unwrap_or_default().to_string(),
                     proportion_bps: f["proportionBps"]
                         .as_str()
-                        .unwrap_or("0")
-                        .parse()
-                        .unwrap_or(0),
+                        .unwrap_or_default()
+                        .to_string()
+                        .parse::<f64>()
+                        .unwrap_or(0.0)
+                        / 100.0,
+                    input_amount: f["in_value"].as_f64().unwrap_or(0.0),
+                    output_amount: f["out_value"].as_f64().unwrap_or(0.0),
                 });
             }
         }
@@ -122,10 +126,10 @@ impl Aggregator for Matcha {
             block: block_number,
             input_token: token_in.to_string(),
             output_token: token_out.to_string(),
-            input_amount: sell_amount as f64 / 1e18_f64,
-            output_amount: buy_amount as f64 / 1e18_f64,
-            gas_estimate: gas_fee as f64 / 1e18_f64, // you’ll probably want to multiply by ETH price later
-            net_output: (buy_amount as f64 / 1e18_f64) - (gas_fee as f64 / 1e18_f64),
+            input_amount: sell_amount as f64,
+            output_amount: buy_amount as f64,
+            gas_estimate: gas_fee / 1000000000000000000.0 as f64,
+            net_output: (buy_amount as f64) - (gas_fee as f64), // TODO: Not the same currency so this is wrong
             route: route_hops,
         })
     }
@@ -183,7 +187,6 @@ mod tests {
 
         match result {
             Ok(quote) => {
-                println!("Real Matcha quote result: {:?}", quote);
                 assert_eq!(quote.aggregator, "Matcha (0x)");
                 assert_eq!(
                     quote.input_token,

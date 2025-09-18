@@ -33,10 +33,9 @@ impl Aggregator for OneInch {
         chain_id: u64,
         wallet_address: Option<&str>,
     ) -> anyhow::Result<Quote> {
-        let wallet_address = wallet_address.unwrap_or("");
         let url = format!(
-            "{}/fusion-plus/quoter/v1.1/quote/receive?srcChain={}&dstChain={}&srcTokenAddress={}&dstTokenAddress={}&amount={}&walletAddress={}&enableEstimate=true",
-            self.base_url, chain_id, chain_id, token_in, token_out, amount, wallet_address
+            "{}/swap/v6.1/{}/quote?src={}&dst={}&amount={}&includeTokensInfo=true&includeProtocols=true&includeGas=true",
+            self.base_url, chain_id, token_in, token_out, amount
         );
 
         let request = self
@@ -49,15 +48,16 @@ impl Aggregator for OneInch {
         let response = request.send().await?;
 
         if response.status().is_success() {
-            let quote_response: OneInchQuoteResponse = response.json().await?;
+            let response_text = response.text().await?;
+
+            let quote_response: OneInchQuoteResponse = serde_json::from_str(&response_text)?;
 
             // Parse destination amount (it's a string representing wei)
             let dst_amount_wei: u128 = quote_response
                 .dst_amount
                 .parse()
                 .map_err(|_| anyhow::anyhow!("Failed to parse destination amount"))?;
-            let output_amount =
-                dst_amount_wei as f64 / 10f64.powi(quote_response.dst_token.decimals as i32);
+            let output_amount = dst_amount_wei as f64;
 
             // Calculate gas estimate from protocols
             let gas_estimate = quote_response
@@ -71,13 +71,17 @@ impl Aggregator for OneInch {
             // Build route from protocols
             let mut route = Vec::new();
             for token_swap in &quote_response.protocols {
+                let from_token = token_swap.token.clone();
                 for hop in &token_swap.hops {
+                    let to_token = hop.dst.clone();
                     for protocol in &hop.protocols {
                         route.push(RouteHop {
-                            from_token: quote_response.src_token.symbol.clone(),
-                            to_token: quote_response.dst_token.symbol.clone(),
+                            from_token: from_token.clone(),
+                            to_token: to_token.clone(),
                             source: protocol.name.clone(),
-                            proportion_bps: (protocol.part * 10000.0) as u32,
+                            proportion_bps: protocol.part,
+                            input_amount: amount,
+                            output_amount: output_amount,
                         });
                     }
                 }
@@ -95,6 +99,7 @@ impl Aggregator for OneInch {
                 route,
             })
         } else {
+            println!("OneInch error response: {:?}", response);
             let error_response: OneInchError = response.json().await?;
             Err(anyhow::anyhow!(
                 "1inch API error: {} - {}",

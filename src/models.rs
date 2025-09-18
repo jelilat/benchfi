@@ -18,7 +18,9 @@ pub struct RouteHop {
     pub from_token: String,
     pub to_token: String,
     pub source: String,
-    pub proportion_bps: u32,
+    pub input_amount: f64,
+    pub output_amount: f64,
+    pub proportion_bps: f64,
 }
 
 // 1inch API specific models
@@ -116,6 +118,12 @@ pub struct OdosQuoteRequest {
     #[serde(rename = "disableRFQs")]
     pub disable_rfqs: bool,
     pub compact: bool,
+    #[serde(rename = "pathViz")]
+    pub path_viz: bool,
+    #[serde(rename = "pathVizImage")]
+    pub path_viz_image: bool,
+    #[serde(rename = "pathVizImageConfig", skip_serializing_if = "Option::is_none")]
+    pub path_viz_image_config: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]

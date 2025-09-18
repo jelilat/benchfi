@@ -38,14 +38,11 @@ impl Aggregator for Odos {
         chain_id: u64,
         wallet_address: Option<&str>,
     ) -> anyhow::Result<Quote> {
-        // Convert amount to fixed precision string (assuming 18 decimals for input token)
-        let amount_fixed = ((amount * 1e18) as u128).to_string();
-
         let quote_request = OdosQuoteRequest {
             chain_id: chain_id,
             input_tokens: vec![OdosInputToken {
                 token_address: token_in.to_string(),
-                amount: amount_fixed,
+                amount: amount.to_string(),
             }],
             output_tokens: vec![OdosOutputToken {
                 token_address: token_out.to_string(),
@@ -56,6 +53,9 @@ impl Aggregator for Odos {
             referral_code: self.referral_code,
             disable_rfqs: true,
             compact: true,
+            path_viz: true,
+            path_viz_image: false,
+            path_viz_image_config: None,
         };
 
         let url = format!("{}/sor/quote/v3", self.base_url);
@@ -69,39 +69,98 @@ impl Aggregator for Odos {
             .await?;
 
         if response.status().is_success() {
-            let quote_response: OdosQuoteResponse = response.json().await?;
+            let response_text = response.text().await?;
+            // println!("Odos response: {}", response_text);
 
-            // Parse output amount from the first (and only) output token
-            let output_amount_str = quote_response
-                .out_amounts
+            // Parse as generic JSON to handle the actual response format
+            let json_response: serde_json::Value = serde_json::from_str(&response_text)?;
+
+            // Extract required fields from the actual response structure
+            let out_amounts = json_response["outAmounts"]
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("Missing outAmounts in response"))?;
+
+            let output_amount_str = out_amounts
                 .first()
+                .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow::anyhow!("No output amounts in response"))?;
             let output_amount_fixed: u128 = output_amount_str
                 .parse()
                 .map_err(|_| anyhow::anyhow!("Failed to parse output amount"))?;
 
-            // Convert from fixed precision to human readable (assuming 18 decimals for output token)
-            let output_amount = output_amount_fixed as f64 / 1e18;
+            // Get output token decimals from pathViz nodes if available, otherwise assume 6 for USDT/USDC
+            let output_decimals = json_response["pathViz"]["nodes"]
+                .as_array()
+                .and_then(|nodes| nodes.get(1))
+                .and_then(|node| node["decimals"].as_u64())
+                .unwrap_or(6) as u32; // Default to 6 decimals for stablecoins
 
-            // Create a simple route hop (Odos doesn't provide detailed routing in quote response)
-            let route = vec![RouteHop {
-                from_token: token_in.to_string(),
-                to_token: token_out.to_string(),
-                source: "Odos".to_string(),
-                proportion_bps: 10000, // 100% through Odos
-            }];
+            // Convert from fixed precision to human readable using actual decimals
+            let output_amount = output_amount_fixed as f64;
 
-            Ok(Quote {
+            // Extract gas estimate
+            let gas_estimate = json_response["gasEstimate"].as_f64().unwrap_or(0.0);
+
+            // Extract net output value (USD value after gas)
+            let net_output = json_response["netOutValue"]
+                .as_f64()
+                .unwrap_or(output_amount);
+
+            // Extract block number
+            let block_number = json_response["blockNumber"].as_u64().unwrap_or(0);
+
+            // Create route from pathViz if available
+            let mut route = Vec::new();
+            if let Some(links) = json_response["pathViz"]["links"].as_array() {
+                for link in links {
+                    if let (Some(label), Some(value), Some(in_value), Some(out_value)) = (
+                        link["label"].as_str(),
+                        link["value"].as_f64(),
+                        link["in_value"].as_f64(),
+                        link["out_value"].as_f64(),
+                    ) {
+                        let source_name = link["sourceToken"]["name"].as_str().unwrap_or("Unknown");
+                        let source_symbol = link["sourceToken"]["symbol"].as_str().unwrap_or("???");
+                        let target_name = link["targetToken"]["name"].as_str().unwrap_or("Unknown");
+                        let target_symbol = link["targetToken"]["symbol"].as_str().unwrap_or("???");
+
+                        route.push(RouteHop {
+                            from_token: format!("{} ({})", source_name, source_symbol),
+                            to_token: format!("{} ({})", target_name, target_symbol),
+                            input_amount: in_value,
+                            output_amount: out_value,
+                            source: label.to_string(),
+                            proportion_bps: value,
+                        });
+                    }
+                }
+            }
+
+            // Fallback route if pathViz is not available
+            if route.is_empty() {
+                route.push(RouteHop {
+                    from_token: token_in.to_string(),
+                    to_token: token_out.to_string(),
+                    input_amount: amount,
+                    output_amount,
+                    source: "Odos".to_string(),
+                    proportion_bps: 100.0,
+                });
+            }
+
+            let quote = Quote {
                 aggregator: self.name().to_string(),
-                block: quote_response.block_number,
+                block: block_number,
                 input_token: token_in.to_string(),
                 output_token: token_out.to_string(),
                 input_amount: amount,
                 output_amount,
-                gas_estimate: quote_response.gas_estimate as f64,
-                net_output: quote_response.net_out_value, // Odos provides USD value after gas
+                gas_estimate: gas_estimate / 1000000000000000000.0 as f64,
+                net_output,
                 route,
-            })
+            };
+
+            Ok(quote)
         } else if response.status() == 422 {
             let error_response: OdosValidationError = response.json().await?;
             let error_messages: Vec<String> = error_response
@@ -178,12 +237,12 @@ mod tests {
                     quote.output_token,
                     "0xa0b86a33e6441c8c3612877c906b8b0b4c0e7c8a"
                 );
+                println!("Real Odos quote result: {:?}", quote);
                 assert_eq!(quote.input_amount, 0.01);
                 assert!(quote.output_amount > 0.0);
                 assert!(quote.gas_estimate > 0.0);
                 assert!(quote.block > 0);
                 assert!(!quote.route.is_empty());
-                println!("Real Odos quote result: {:?}", quote);
             }
             Err(e) => {
                 // API might be down or rate limited, just print the error

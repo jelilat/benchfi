@@ -1,6 +1,15 @@
 pub mod aggregators;
+pub mod cli;
 pub mod comparator;
 pub mod models;
+pub mod output;
+
+pub use cli::Args;
+pub use comparator::benchmark;
+pub use output::{
+    export::{export_csv, export_json},
+    table::print_results,
+};
 
 #[cfg(test)]
 mod integration_tests {
