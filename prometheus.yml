@@ -2,6 +2,6 @@ global:
   scrape_interval: 15s
 
 scrape_configs:
-  - job_name: "sagefi"
+  - job_name: "benchFi"
     static_configs:
       - targets: ["host.docker.internal:9090"]   # Rust /metrics endpoint

@@ -30,7 +30,7 @@ async fn main() {
             export_csv,
             detail,
         } => {
-            println!("Running SageFi benchmark for {sell} -> {buy} on chain {chain}");
+            println!("Running BenchFi benchmark for {sell} -> {buy} on chain {chain}");
 
             let quotes = comparator::benchmark(&sell, &buy, &sizes, chain).await;
 
@@ -64,7 +64,7 @@ async fn main() {
             chain,
             sizes,
         } => {
-            println!("Starting SageFi in server mode (interval = {interval_secs}s)");
+            println!("Starting BenchFi in server mode (interval = {interval_secs}s)");
             println!("Monitoring {sell} -> {buy} on chain {chain}");
 
             // Create Prometheus registry + metrics

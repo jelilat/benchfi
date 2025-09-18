@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-/// SageFi metrics container
+/// BenchFi metrics container
 pub struct Metrics {
     pub outputs: GaugeVec,
 }
@@ -13,7 +13,10 @@ impl Metrics {
     /// Create new metrics and register them
     pub fn new(registry: &Registry) -> Arc<Self> {
         let outputs = GaugeVec::new(
-            prometheus::Opts::new("sagefi_quote_output", "Quote output amount from aggregator"),
+            prometheus::Opts::new(
+                "BenchFi_quote_output",
+                "Quote output amount from aggregator",
+            ),
             &["aggregator", "pair", "size"], // labels
         )
         .unwrap();
